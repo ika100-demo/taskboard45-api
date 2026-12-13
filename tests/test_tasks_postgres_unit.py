@@ -110,7 +110,7 @@ def test_lock_held_elsewhere_times_out_and_stores_nothing(
             store.add("blocked", None)
         elapsed = time.monotonic() - started
         holder.rollback()
-    assert 2.5 < elapsed < 5
+    assert 1.5 < elapsed < 4
     assert store.list() == []
 
 

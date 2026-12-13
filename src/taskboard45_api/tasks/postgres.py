@@ -33,8 +33,8 @@ class PostgresTaskStore:
         conninfo: str = "",
         *,
         connect_timeout: int = 2,
-        statement_timeout_ms: int = 3000,
-        pool_timeout: float = 2.0,
+        statement_timeout_ms: int = 2000,
+        pool_timeout: float = 1.5,
         max_size: int = 5,
     ) -> None:
         self._pool: ConnectionPool[Connection[TupleRow]] = ConnectionPool(

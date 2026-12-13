@@ -15,7 +15,7 @@ Configuration is read exclusively from environment variables. Defaults below are
 |---|---|---|
 | `DATABASE_URL` | _(empty)_ | Postgres connection URL, e.g. `postgresql://<host>:5432/<db>` (no credentials in the docs; the platform injects them). When empty, libpq reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`. A missing or wrong configuration is not a startup error: task endpoints answer `503`. |
 
-Fixed timeouts (not configurable): connect 2 s, statement 3 s, pool checkout 2 s.
+Fixed timeouts (not configurable): connect 2 s, statement 2 s, pool checkout 1.5 s.
 
 ## Observability
 

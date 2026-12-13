@@ -5,7 +5,7 @@
 - **Driver: psycopg 3 (`psycopg[binary]`) with `psycopg-pool`**, sync API. The handlers stay sync `def` (FastAPI runs them in its thread pool), the binary wheel bundles libpq so the slim runtime image needs no apt package, and `pytest-postgresql` (the test database, below) is built on the same driver. No ORM: two statements and one table do not justify SQLAlchemy. Decision outlives the feature: ADR `postgres-task-storage` (see report; to be created with `cplat adr add`).
 - **Schema without Alembic.** The service creates its one table itself with `CREATE TABLE IF NOT EXISTS`, serialized across instances by `pg_advisory_xact_lock`, so two instances starting at once do not race (follows note "the service creates its table itself at startup, idempotently"). It runs once at startup (best effort) and again lazily before the first statement of a store whose schema is not yet confirmed, so an instance that started while Postgres was down recovers without a restart (AC-002.3, AC-002.4). A later schema change that needs a real migration brings Alembic in its own spec.
 - **Connection from the environment.** `conninfo = os.environ.get("DATABASE_URL", "")`; an empty conninfo makes libpq read `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, which `uses: postgres` injects too. A missing or wrong configuration is not a startup error: it answers `503` like an unreachable database, so the process keeps running and stays ready.
-- **Timeouts (contract "Timeouts").** libpq `connect_timeout=2`; server-side `options="-c statement_timeout=3000"`; pool checkout `timeout=2.0` s. `ConnectionPool(check=ConnectionPool.check_connection)` tests a connection on checkout and drops a broken one, and the pool discards a connection that failed inside a request, so the next request connects anew once Postgres is back.
+- **Timeouts (contract "Timeouts").** libpq `connect_timeout=2`; server-side `options="-c statement_timeout=2000"`; pool checkout `timeout=1.5` s (shortened from 3 s / 2 s so the 503 stays inside the web UI's 5 s). `ConnectionPool(check=ConnectionPool.check_connection)` tests a connection on checkout and drops a broken one, and the pool discards a connection that failed inside a request, so the next request connects anew once Postgres is back.
 - **Storage failure is one exception.** `psycopg.OperationalError` (which includes `QueryCanceled` from the statement timeout and `psycopg_pool.PoolTimeout`) and `psycopg.InterfaceError` are re-raised as `StorageUnavailable`. The router maps it to `HTTPException(503, "Task storage unavailable")`; any other exception stays a `500`, so programming errors are not hidden behind a 503.
 - **One transaction per create.** `add` runs a single `INSERT ... RETURNING` inside `with pool.connection()`, which commits on clean exit and rolls back on error; a `503` therefore never leaves a row behind (AC-002.4).
 - **Order: a hidden identity column.** `seq BIGINT GENERATED ALWAYS AS IDENTITY` gives oldest-first across instances (`ORDER BY seq`) and is never selected into the response (follows note "Oldest-first needs a server-side insertion order column that is never exposed"; AC-002.2, AC-002.6).
@@ -40,7 +40,7 @@ class TaskRepository(Protocol):
 # postgres.py
 class PostgresTaskStore:
     def __init__(self, conninfo: str = "", *, connect_timeout: int = 2,
-                 statement_timeout_ms: int = 3000, pool_timeout: float = 2.0,
+                 statement_timeout_ms: int = 2000, pool_timeout: float = 1.5,
                  max_size: int = 5) -> None: ...      # never connects; pool opened lazily (thread-safe) on first use
     def ensure_schema(self) -> None: ...              # idempotent; raises StorageUnavailable
     def add(self, title: str, due_date: date | None) -> Task: ...   # one transaction; raises StorageUnavailable
@@ -77,7 +77,7 @@ Unchanged from spec 001 except for the new `503`; the system contract in `spec.m
 
 - `201` `{"id": "<uuid4 string>", "title": "<trimmed>", "due_date": "YYYY-MM-DD" | null}` (AC-002.1, AC-002.6).
 - `422` FastAPI native body `{"detail": [{"type", "loc", "msg", "input", ...}]}`, `loc[-1]` is `"title"` or `"due_date"`; rule codes `missing`, `string_type`, `string_too_short`, `string_too_long` for `title`. Validation runs before the store is called: nothing is stored, and no database is needed for a `422` (AC-002.6).
-- `503` exactly `{"detail": "Task storage unavailable"}` when the database is unreachable or does not answer within connect 2 s / statement 3 s / pool checkout 2 s; the create is rolled back or never committed (AC-002.3, AC-002.4).
+- `503` exactly `{"detail": "Task storage unavailable"}` when the database is unreachable or does not answer within connect 2 s / statement 2 s / pool checkout 1.5 s; the create is rolled back or never committed (AC-002.3, AC-002.4).
 
 `GET /tasks`
 
@@ -91,7 +91,7 @@ Test seams (for the acceptance tests, written before the code; import lazily as 
 - `from taskboard45_api.tasks import PostgresTaskStore, get_task_store`; per test `store = PostgresTaskStore(url)` and `app.dependency_overrides[get_task_store] = lambda: store`; call `store.close()` in teardown so the per-test database can be dropped.
 - A database URL: `pytest-postgresql`'s `postgresql` fixture (fresh database per test) gives `postgresql.info` (`host`, `port`, `user`, `dbname`); build `f"host={i.host} port={i.port} user={i.user} dbname={i.dbname}"` or the `postgresql://` form.
 - Restart (AC-002.1): close the first store, build a new `PostgresTaskStore(url)` against the same database (or start `uvicorn taskboard45_api.main:app` as a subprocess with `DATABASE_URL`). Two instances (AC-002.2): two `PostgresTaskStore(url)` objects, each behind its own client override in turn, or two subprocesses.
-- Outage (AC-002.3, AC-002.4): `OutageProxy.for_url(url)` from `scripts/outage_proxy.py`, store built on `proxy.url`; `cut()` -> `503`, `restore()` -> next request `200`. Slow database: hold `LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE` in a separate Python connection (closed in `finally`) -> `503` after about 3 s. Call `store.ensure_schema()` before taking the lock.
+- Outage (AC-002.3, AC-002.4): `OutageProxy.for_url(url)` from `scripts/outage_proxy.py`, store built on `proxy.url`; `cut()` -> `503`, `restore()` -> next request `200`. Slow database: hold `LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE` in a separate Python connection (closed in `finally`) -> `503` after about 2 s. Call `store.ensure_schema()` before taking the lock.
 - Acceptance tests keep their fixtures in their own files; `tests/conftest.py` belongs to plan task t3.
 
 ## Data

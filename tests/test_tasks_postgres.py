@@ -160,6 +160,8 @@ def test_ac_002_4_failed_create_leaves_no_task(db_url, make_store):  # AC-002.4
                 deadline = time.monotonic() + 10
                 blocked = 0
                 while time.monotonic() < deadline and not blocked:
+                    # pg_stat_activity is snapshot-cached inside the open transaction
+                    locker.execute("SELECT pg_stat_clear_snapshot()")
                     row = locker.execute(
                         "SELECT count(*) FROM pg_stat_activity"
                         " WHERE wait_event_type = 'Lock' AND query ILIKE 'INSERT INTO tasks%'"
