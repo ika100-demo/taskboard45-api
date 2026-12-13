@@ -1,15 +1,18 @@
 # Verification — 002 Store tasks in Postgres
 
-**Commit:** 01cf422 · **Base:** 94da998 · **Trace:** 6/6 criteria named by tests (`tests/test_tasks_postgres.py`)
+RESULT: pass
+
+**Result:** pass
+**Commit:** 8fd509e · **Base:** 94da998 · **Trace:** 6/6 criteria named by tests (`tests/test_tasks_postgres.py`)
 
 | Criterion | Verdict | Tests | Implementation | Notes |
 |---|---|---|---|---|
-| AC-002.1 | met | `tests/test_tasks_postgres.py::test_ac_002_1_task_survives_restart` | `src/taskboard45_api/tasks/postgres.py:86` (add, one `INSERT ... RETURNING`), `:98` (list) | First store closed, a new `PostgresTaskStore` on the same database lists the task with the same `id`, `title`, `due_date` (design's restart seam). |
+| AC-002.1 | met | `tests/test_tasks_postgres.py::test_ac_002_1_task_survives_restart` | `src/taskboard45_api/tasks/postgres.py:86-96` (add, one `INSERT ... RETURNING`), `:98-102` (list) | First store closed; a new `PostgresTaskStore` on the same database lists exactly that task with the same `id`, `title`, `due_date`. |
 | AC-002.2 | met | `tests/test_tasks_postgres.py::test_ac_002_2_two_instances_same_list_and_order` | `src/taskboard45_api/tasks/postgres.py:101` (`ORDER BY seq`), `:21` (hidden identity column) | Creates through both stores; asserts both lists equal `[a, b]` in creation order. |
-| AC-002.3 | not met | `tests/test_tasks_postgres.py::test_ac_002_3_unreachable_database_answers_503`, `::test_ac_002_3_slow_database_answers_503_after_statement_timeout` | `src/taskboard45_api/tasks/postgres.py:73` (OperationalError/InterfaceError -> `StorageUnavailable`), `:51-52` (connect 2 s, statement 3000 ms), `src/taskboard45_api/tasks/router.py:20-22,29,39` (exact `503` body), `src/taskboard45_api/main.py:60-69` (probes do not touch the DB) | DEFERRED LOOSER: the slow-database timing bound was widened from `elapsed < 5.0` to `elapsed < 6.0` (test line 131) after a 5.05 s run. The binding system contract requires the API to answer `503` "well inside the web UI's 5 seconds"; the test now accepts a `503` that arrives after the web UI has already timed out, and the observed 5.05 s points at a real gap (3 s statement timeout plus something else) rather than noise. The 503 body and probe assertions are correct. |
-| AC-002.4 | met | `tests/test_tasks_postgres.py::test_ac_002_4_failed_create_leaves_no_task` | `src/taskboard45_api/tasks/postgres.py:88-93` (single transaction in `pool.connection()`, never committed on failure), `src/taskboard45_api/tasks/router.py:29-30` | The INSERT is proven in flight (blocked on a lock, seen in `pg_stat_activity`) before the cut; asserts `503` + exact body, then after restore `"lost"` absent and list `== ["kept"]`. |
-| AC-002.5 | met | `tests/test_tasks_postgres.py::test_ac_002_5_empty_database_lists_empty_array` | `src/taskboard45_api/tasks/postgres.py:98-102`, `:76-80` (table created lazily) | Fresh database, asserts `200` and `[]`. |
-| AC-002.6 | met | `tests/test_tasks_postgres.py::test_ac_002_6_exact_keys_trimmed_title_oldest_first`, `::test_ac_002_6_invalid_title_is_422_and_stores_nothing` (5 cases), `::test_ac_002_6_invalid_due_date_is_422_and_stores_nothing` (3 cases) | `src/taskboard45_api/tasks/models.py:9-12,17-29` (validation, unchanged), `src/taskboard45_api/tasks/router.py:25-28` (validation before store), `src/taskboard45_api/tasks/postgres.py:96,102` (only `id`, `title`, `due_date`) | Exact key sets, trimmed title, `null` due date, unknown field ignored, oldest first; every listed invalid title/due_date case gives `422` with `loc[-1]` naming the field and an empty list afterwards. |
+| AC-002.3 | met | `tests/test_tasks_postgres.py::test_ac_002_3_unreachable_database_answers_503`, `::test_ac_002_3_slow_database_answers_503_after_statement_timeout` | `src/taskboard45_api/tasks/postgres.py:35-37,44,52` (connect 2 s, statement 2000 ms, pool checkout 1.5 s), `:73-74` (OperationalError/InterfaceError -> `StorageUnavailable`), `src/taskboard45_api/tasks/router.py:20-22,29-30,39-40` (exact `503` body), `src/taskboard45_api/main.py:60,66` (probes do not touch the DB) | Timing bound restored to `2.0 <= elapsed < 5.0` (commit 0a0ae09), identical to the reviewed red test. Exact body and `/health`/`/ready` `200` asserted in both outage and slow cases. Note: spec text (AC-002.3 and contract "Timeouts") still says "statement 3 s"; the code uses 2 s (design.md updated, decision of the system ship). The observable behaviour (503 with the exact body, well inside the web UI's 5 s) is met; amend the spec wording (`/component:spec --amend 002`). |
+| AC-002.4 | met | `tests/test_tasks_postgres.py::test_ac_002_4_failed_create_leaves_no_task` | `src/taskboard45_api/tasks/postgres.py:88-93` (single transaction in `pool.connection()`, never committed on failure), `src/taskboard45_api/tasks/router.py:27-30` | The INSERT is proven in flight (blocked on a lock, seen in `pg_stat_activity`) before the cut; asserts `503` + exact body, then after restore `"lost"` absent and list `== ["kept"]`. |
+| AC-002.5 | met | `tests/test_tasks_postgres.py::test_ac_002_5_empty_database_lists_empty_array` | `src/taskboard45_api/tasks/postgres.py:76-84` (table created lazily), `:98-102` | Fresh database, asserts `200` and `[]`. |
+| AC-002.6 | met | `tests/test_tasks_postgres.py::test_ac_002_6_exact_keys_trimmed_title_oldest_first`, `::test_ac_002_6_invalid_title_is_422_and_stores_nothing` (5 cases), `::test_ac_002_6_invalid_due_date_is_422_and_stores_nothing` (3 cases) | `src/taskboard45_api/tasks/router.py:25-28` (validation before store; models unchanged), `src/taskboard45_api/tasks/postgres.py:96,102` (only `id`, `title`, `due_date`) | Exact key sets, trimmed title, `null` due date, unknown field ignored, oldest first; every listed invalid title/due_date case gives `422` with `loc[-1]` naming the field and an empty list afterwards. |
 
 ## Non-goals
 
@@ -22,17 +25,31 @@ The spec lists no non-goals of its own; the system non-goal (no migration of in-
 - `docs/backlog.md`, `docs/specs/001-create-and-list-tasks-in-memory/spec.md`: generated index and AC-001.4 struck as superseded by AC-002.5 (the spec says "replaces AC-001.4"). Acceptable.
 - `tests/test_tasks_postgres.py`: the acceptance tests (test phase, not a plan task). Acceptable.
 - `src/taskboard45_api/tasks/postgres.py:48` adds `reconnect_timeout=1.0` to the pool, not in design.md; supports the contract's "next request succeeds without a restart". Acceptable.
+- Timeouts: statement 2 s / pool checkout 1.5 s (design.md, docs/env-vars.md) vs. spec contract "statement 3 s". Acceptable: stricter, keeps the 503 inside the web UI's 5 s; spec wording to be amended.
 - All tasks t1-t3 are `done: true`. No `ux.md` (service).
 
 ## Contract
 
-Matches `design.md`: `201`/`200` shapes unchanged, `422` native body, `503` exactly `{"detail": "Task storage unavailable"}`, `/health` and `/ready` independent of the database. The contract check runs against the in-memory store via the `contract_send` override in `tests/conftest.py`. The timing promise ("well inside the web UI's 5 seconds") is not held by the acceptance test (see AC-002.3).
+Matches `design.md`: `201`/`200` shapes unchanged, `422` native body, `503` exactly `{"detail": "Task storage unavailable"}`, `/health` and `/ready` independent of the database. The contract check runs against the in-memory store via the `contract_send` override in `tests/conftest.py`. Only difference to `spec.md`: statement timeout 2 s instead of 3 s (see above).
 
 ## Deferred test approvals
 
 | File | Rule | Reason | Looser |
 |---|---|---|---|
-| `tests/test_tasks_postgres.py` | answer | `pg_stat_clear_snapshot()` before each poll in AC-002.4, so the poll can see the blocked INSERT | no: it makes the fixture actually reach the asserted behaviour; every assertion unchanged |
-| `tests/test_tasks_postgres.py` | answer | AC-002.3 timing limit loosened from 5 s to 6 s (flaky 5.05 s) | yes: looser comparison; 6 s exceeds the contract's 5 s web UI budget -> AC-002.3 not met (DEFERRED LOOSER) |
+| `tests/test_tasks_postgres.py` | assertions kept | re-apply `pg_stat_clear_snapshot()` before each poll in AC-002.4 (pg_stat_activity is snapshot-cached inside the open transaction) | no: it makes the fixture actually reach the asserted behaviour; every assertion unchanged, and the rest of the file is identical to the reviewed test commit 2068ba1 |
 
-**Result:** fail
+## Mutation check (report only)
+
+13 of 20 mutants tested in 89 s (time budget of 90 s, `--budget`); the score covers the tested ones.
+
+5 of 13 mutants of the changed code were caught by the acceptance tests (38 %; spec 152, report only).
+
+Survived (a test that names the criterion would fail if it checked this):
+- `src/taskboard45_api/main.py:34 or → and`
+- `src/taskboard45_api/tasks/postgres.py:18 4545002 → 4545003`
+- `src/taskboard45_api/tasks/postgres.py:116 return value → None`
+- `src/taskboard45_api/tasks/postgres.py:35 2 → 3`
+- `src/taskboard45_api/tasks/postgres.py:38 5 → 6`
+- `src/taskboard45_api/tasks/postgres.py:42 1 → 2`
+- `src/taskboard45_api/tasks/postgres.py:45 False → True`
+- `src/taskboard45_api/tasks/postgres.py:65 True → False`
