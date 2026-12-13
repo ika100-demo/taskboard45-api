@@ -10,6 +10,7 @@ tasks:
     covers: []
     parallel_safe: true
     depends_on: []
+    done: true
   - id: t2
     title: Add TaskRepository protocol and PostgresTaskStore
     files: [src/taskboard45_api/tasks/repository.py, src/taskboard45_api/tasks/postgres.py, tests/test_tasks_postgres_unit.py, docs/env-vars.md, docs/project-notes.md]
