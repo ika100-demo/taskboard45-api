@@ -1,10 +1,13 @@
 """In-memory task store."""
 
+import functools
 import threading
 import uuid
 from datetime import date
 
 from taskboard45_api.tasks.models import Task
+from taskboard45_api.tasks.postgres import store_from_env
+from taskboard45_api.tasks.repository import TaskRepository
 
 
 class TaskStore:
@@ -27,8 +30,6 @@ class TaskStore:
             self._tasks.clear()
 
 
-_store = TaskStore()
-
-
-def get_task_store() -> TaskStore:
-    return _store
+@functools.cache
+def get_task_store() -> TaskRepository:
+    return store_from_env()
