@@ -1,7 +1,7 @@
 ---
 spec_id: 001-create-and-list-tasks-in-memory
 title: Create and list tasks in memory
-status: building
+status: done
 priority: P1
 shape: service-python
 ---
@@ -60,3 +60,4 @@ none
 - 2026-12-13 priority P1 proposed: P1: normal bug or feature
 - 2026-12-13 approved
 - 2026-12-13 building
+- 2026-12-13 done
