@@ -136,12 +136,44 @@ def test_ac_002_3_slow_database_answers_503_after_statement_timeout(db_url, make
 
 
 def test_ac_002_4_failed_create_leaves_no_task(db_url, make_store):  # AC-002.4
+    import threading
+
+    import psycopg
+
     with OutageProxy.for_url(db_url) as proxy:
         store = make_store(proxy.url)
         with _serving(store) as c:
             assert c.post("/tasks", json={"title": "kept"}).status_code == 201
-            proxy.cut()
-            r = c.post("/tasks", json={"title": "lost"})
+            result: dict[str, Any] = {}
+
+            def create() -> None:
+                result["r"] = c.post("/tasks", json={"title": "lost"})
+
+            # A separate session (direct, not via the proxy) holds the table lock, so the
+            # INSERT is sent and blocks; the database then goes away while it is in flight.
+            locker = psycopg.connect(db_url, autocommit=True)
+            worker = threading.Thread(target=create, daemon=True)
+            try:
+                locker.execute("BEGIN")
+                locker.execute("LOCK TABLE tasks IN ACCESS EXCLUSIVE MODE")
+                worker.start()
+                deadline = time.monotonic() + 10
+                blocked = 0
+                while time.monotonic() < deadline and not blocked:
+                    row = locker.execute(
+                        "SELECT count(*) FROM pg_stat_activity"
+                        " WHERE wait_event_type = 'Lock' AND query ILIKE 'INSERT INTO tasks%'"
+                    ).fetchone()
+                    blocked = row[0] if row else 0
+                    if not blocked:
+                        time.sleep(0.05)
+                assert blocked, "the INSERT never reached the database"
+                proxy.cut()
+            finally:
+                locker.close()  # releases the lock; the orphaned INSERT can never commit
+                worker.join(10)
+            assert not worker.is_alive()
+            r = result["r"]
             assert r.status_code == 503
             assert r.json() == UNAVAILABLE
             proxy.restore()
