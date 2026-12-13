@@ -17,6 +17,7 @@ tasks:
     covers: [AC-002.1, AC-002.2, AC-002.3, AC-002.4, AC-002.5, AC-002.6]
     parallel_safe: true
     depends_on: [t1]
+    done: true
   - id: t3
     title: Wire the Postgres store into the app, map storage failure to 503
     files: [src/taskboard45_api/tasks/store.py, src/taskboard45_api/tasks/router.py, src/taskboard45_api/tasks/__init__.py, src/taskboard45_api/main.py, tests/conftest.py, tests/test_tasks_router_unit.py]

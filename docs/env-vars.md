@@ -9,6 +9,14 @@ Configuration is read exclusively from environment variables. Defaults below are
 | `PORT` | `8080` | HTTP port the service listens on. |
 | `LOG_LEVEL` | `INFO` | Logging level. One of `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
 
+## Database
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | _(empty)_ | Postgres connection URL, e.g. `postgresql://<host>:5432/<db>` (no credentials in the docs; the platform injects them). When empty, libpq reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`. A missing or wrong configuration is not a startup error: task endpoints answer `503`. |
+
+Fixed timeouts (not configurable): connect 2 s, statement 3 s, pool checkout 2 s.
+
 ## Observability
 
 | Variable | Default | Description |
